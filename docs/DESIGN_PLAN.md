@@ -12,7 +12,7 @@ Nimbus Freight needs to identify sustained overheating without paging dispatcher
 - **Truck detail** — show a temperature timeline with the policy limit, missing intervals, alert markers, and observed recovery. Make gaps visible instead of drawing a continuous line over unknown readings.
 - **Incident report** — show truck, warm start, alert confirmation, peak temperature, observed recovery, and the reason behind the decision. Open and recovered incidents are available on the same page.
 - **Replay controls** — start at the completed report. Let the evaluator scrub to a timestamp or jump to a scenario. Rewinding uses the same engine and replay cursor every time.
-- **Ask FrostIQ** — add a small read-only Q&A panel with suggested questions about the current replay. Prioritize it after the main fleet report, timeline, and incident list work.
+- **Ask FrostIQ** — interpret natural-language requests, answer questions about the replay, and run a truck-and-time-window review. Show the verdict, evidence, and a **View evidence** action that opens the right truck and interval. Keep structured controls available for every supported action.
 
 The incident history covers previous thermal incidents. Operator acknowledgement, assignments, and escalation schedules belong in a later authenticated workflow.
 
@@ -47,30 +47,35 @@ The browser calls Flask over HTTPS on one Cloud Run service. The selected replay
 | **Flask + Gunicorn** | Serve the browser and replay API together. Gunicorn runs Flask on Cloud Run. |
 | **HTML, CSS, and vanilla JavaScript** | A single page can present the fleet, chart, incident report, replay controls, and assistant with no separate frontend build. |
 | **Bundled JSON and in-memory replay** | The dataset is small and read-only. A fixed seed and replay timestamp produce repeatable results without persistent state. |
-| **Rule-based Q&A** | Answers come from the same evidence as the incident report. Gemini is an optional addition for mapping paraphrased questions to supported intents. |
+| **Gemini on Vertex AI + deterministic Q&A** | Gemini maps natural language to a validated intent and parameters. Python computes the verdict and renders the evidence. The same flow is available through structured controls. |
 | **Google Cloud Run and Cloud Logging** | The verified Mumbai deployment path provides one HTTPS service and a place to inspect startup and request errors. Set scale-to-zero and a small instance cap for the demo. |
 | **Python `unittest` and Flask test client** | Verify the rules and the snapshot responses that drive the browser, including out-of-order samples, duplicates, and gaps. |
 
 Serve the page at `GET /`, replay snapshots at `GET /api/replay`, and health at `GET /healthz`. Use a Dockerfile or the verified source deployment path, whichever is quickest to verify with the finished app.
 
-## Chatbot assistance
+## Ask FrostIQ and Gemini
 
-Start with a **grounded, read-only Q&A panel**. Offer three or four supported questions as clickable prompts, with an optional text field for the same supported intents if time allows:
+Ask FrostIQ supports fleet attention, alert explanations, recovery lookups, and a scoped review such as **“Triage T-04 from 08:25 to 08:45.”** It can bring the analyst to the matching dashboard view with **View evidence**.
 
-- **Which trucks need attention?** List open incidents and stale trucks at the selected replay time.
-- **Why did this truck alert?** Quote the actual warm start, confirmation time, threshold, and observed duration.
-- **Why didn’t this truck alert?** Explain a brief spike, an evidence gap, or sustained evidence that is still pending.
-- **When did it recover?** Show the observed recovery timestamp or say it remains open.
+1. On a controlled demo session, Flask sends the bounded question and relevant dashboard context to Gemini on Vertex AI. Request a structured intent with only the supported fields, including truck ID and time bounds when relevant. Use the Cloud Run service identity and the Google Gen AI SDK. [Vertex AI structured output](https://docs.cloud.google.com/gemini-enterprise-agent-platform/models/capabilities/control-generated-output)
+2. Flask validates the intent, truck, and times against the seed. Missing or ambiguous parameters produce a clarification. Flask maps validated fields to predefined dashboard actions. The model has no tools or write access.
+3. Python applies the existing detection and triage rules through the interval end. It reads earlier samples to establish carry-in state at the interval start. Report confirmed incidents, telemetry gaps, and observed recovery relevant to the window. Identify incomplete evidence separately from the absence of a confirmed heat incident.
+4. Return a deterministic verdict with timestamps, evidence, and the navigation action. For T-04 in the example window, the verdict is **“No confirmed heat incident. Telemetry gap warrants review.”** The chart shows the 10-minute gap and the samples on either side.
+5. Keep suggested questions and truck/time selectors available in every session. The anonymous evaluator service uses those controls. Enable live Gemini calls only on a controlled demo session with server-side access and usage limits.
 
-Use the same snapshot and reason codes as the report. Answers should show the truck and replay timestamp so the operator can verify them. Unsupported questions should return the supported prompts. This makes the chatbot useful and testable without cloud model access.
+## Retry and fallback policy
 
-**Gemini is optional after the core flow is deployed and tested.** If added, use it only to map a paraphrased question to an approved intent. Validate the intent and truck ID against known choices, then render the answer from the same deterministic facts. Verify access, cap requests, and fall back to the built-in prompts on timeout or unexpected output. Keep live model calls disabled on the anonymous evaluator service. The assistant has no tools, write permissions, or say in incident decisions.
+| Failure | Owner and behavior |
+|---|---|
+| Replay request encounters a network error or HTTP 502, 503, or 504 | The browser retries up to **four total attempts**, with increasing delays and jitter. A new replay selection cancels the old retry sequence. On exhaustion, retain the last successful snapshot with its timestamp and show **Replay service unavailable**. |
+| Gemini times out or returns a transient availability or rate-limit error | Flask owns retries under one short overall deadline, with **four total attempts as a ceiling**. Honor retry delays only when they fit the budget. On exhaustion, serve the deterministic fallback controls. The browser does not automatically retry an assistant request. |
+| Malformed input, denied access, invalid model output, or deterministic evaluation failure | Return a specific validation or configuration error, or a safe fallback. Skip automatic retries for these failures. Log the failing component, attempt count where applicable, and request ID without storing question text or raw payloads. |
 
 ## Basic security for the evaluator deployment
 
 - Serve only the supplied synthetic data. Keep uploads, external URLs, credentials, real telemetry, report edits, and operator admin actions outside the public app.
 - Keep browser access same-origin over Cloud Run HTTPS. Validate the replay timestamp and any truck ID or question input. Bound request size, escape dynamic text, and render assistant output as plain text.
-- Give the runtime service account no permissions beyond what the deployed app needs. Store any future model credentials in the service identity or Secret Manager. Keep payloads and secrets out of logs.
+- Give the runtime service account no permissions beyond what the deployed app needs. Use the Cloud Run service identity for Vertex AI. Keep model access server-side and enforce the controlled-session gate before making a provider call. Keep payloads and secrets out of logs.
 - Use a small Cloud Run instance cap and disable Flask debug mode. Before submission, check the URL in a signed-out browser and verify that the public routes expose only synthetic replay data.
 
 For live customer use, add authenticated operator access, durable incident and audit records, private Cloud Storage, an authenticated ingestion path, and Pub/Sub retries with dead-letter handling. An internal HTTPS application load balancer can front a private operator console when Nimbus needs VPC access. These controls should follow actual access, retention, and reliability requirements.
@@ -85,9 +90,9 @@ For live customer use, add authenticated operator access, durable incident and a
 | T-04 | The 08:30–08:40 gap breaks the pending sequence. The truck is stale at 08:39 and never confirms a heat incident. |
 | T-05 | Out-of-order input produces the same decision as T-01 after sorting. |
 
-The completed seed replay should show **two confirmed incidents, both recovered**. Add targeted tests for exact threshold and duration boundaries, a duplicate sample, a stale open incident, and snapshots that exclude future readings. Check the hosted replay and the assistant against matching snapshots.
+The completed seed replay should show **two confirmed incidents, both recovered**. Add targeted tests for exact threshold and duration boundaries, a duplicate sample, a stale open incident, and snapshots that exclude future readings. Check the hosted replay and the assistant against matching snapshots. Test truck-and-window triage with carry-in state, invalid or ambiguous model output, and a simulated Gemini outage that reaches the fallback.
 
-**Panel walkthrough:** show the fleet report, step T-01 from pending to one alert and then recovery, and ask the assistant why the alert fired. Show T-04’s data gap and explain that the engine cannot infer temperature through missing observations. If asked about scale, explain that live ingestion would need durable per-truck state and retries, while the demo uses deterministic replay.
+**Panel walkthrough:** show T-01 from pending to one alert and recovery. Ask Gemini-assisted triage to review T-04 from 08:25 to 08:45, open **View evidence**, and show how the gap affected the verdict. Demonstrate that the built-in selectors produce the same verdict during a simulated model outage.
 
 ## Time box and hand-in
 
@@ -96,7 +101,7 @@ The completed seed replay should show **two confirmed incidents, both recovered*
 | 0–45 min | Engine and seed tests produce the expected results. |
 | 45–105 min | Browser fleet view, report, timeline, and replay work end to end. |
 | 105–135 min | Deploy to Cloud Run and verify the public synthetic demo. |
-| 135–165 min | Add and test the Q&A panel. If time is tight, ship the suggested questions without free-text input. |
-| 165–225 min | Finish the README and short solution design, verify the ZIP, and rehearse the hosted demo. |
+| 135–175 min | Add truck-and-window triage, the Gemini intent adapter, and **View evidence**. Verify retries and fallback. Keep the structured controls as the release baseline. |
+| 175–225 min | Finish the README and short solution design, verify the ZIP, and rehearse the hosted demo. |
 
 Keep the repository’s `SOLUTION_DESIGN.md` to 1–2 pages. Put the deployed URL, test commands, and requirement-to-file map near the top of the README. Export a text-readable copy of the design for the TalentStudio ZIP according to its submission guide. Describe the features, controls, and deployment that were actually verified.

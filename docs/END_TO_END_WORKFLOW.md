@@ -13,8 +13,9 @@ This document describes the proposed browser behavior and API contracts for the 
 | **Select a truck** | The chart and detail panel switch to that truck. The chart shows measured points, the threshold, gaps, and alert and recovery markers within the selected time. | The fleet response includes timeline and incident data for all five trucks. Selecting a truck uses the current response already in the browser. Charting uses the server’s gap markers so missing intervals stay visually distinct. |
 | **Scrub, step, or choose a demo scenario** | The selected time updates and the fleet, chart, and report change together when the new snapshot arrives. | JavaScript sends `GET /api/replay?at=<timestamp>`. Debounce rapid changes and discard any response older than the latest selection. The server recomputes the snapshot from the seed through that time. |
 | **Inspect an incident** | A detail view shows truck ID, first warm observation, confirmation time, confirmation duration, peak observed temperature, and recovery time when known. | The browser reads the selected incident from the same response as the fleet and chart. The engine sets confirmation time once and preserves it as later observations update the incident. |
-| **Ask FrostIQ** | A response explains which trucks need attention, why a truck alerted, why it did not alert, or when it recovered. The answer identifies the truck and replay time. | A suggested question maps to an approved intent. A planned `POST /api/assistant` sends the intent, replay time, and selected truck when relevant. Flask recomputes the same snapshot and renders a deterministic answer. |
-| **Retry a failed replay** | The last successful view stays visible with its original timestamp and a message that the update failed. | Retry the same read-only request. The server rebuilds the result from the original seed independently of previous requests. |
+| **Ask FrostIQ** | Ask which trucks need attention, why a truck alerted, when it recovered, or what happened in a selected time window. See the verdict and evidence. | `POST /api/assistant` accepts a supported intent from the controls or a free-text question from a controlled session. Gemini interprets free text. Flask validates the resulting parameters and Python computes the answer. |
+| **View evidence** | Open the relevant truck, replay time, and highlighted chart interval. | JavaScript applies a server-issued action with a known type and validated parameters. It loads the end-of-window snapshot and highlights the interval in the chart. |
+| **Replay request fails** | The console shows retry progress, retaining the last successful view with its original timestamp. | The browser retries transient failures up to four total attempts with backoff and jitter. If the replay selection changes, cancel the obsolete request and retry sequence. |
 
 The clock in the browser is a **replay clock**. Temperatures and incident states reflect the selected dataset timestamp. A newly opened browser session does not inherit another viewer’s selections.
 
@@ -24,7 +25,7 @@ The clock in the browser is a **replay clock**. Temperatures and incident states
 2. **Gunicorn → Flask route.** Flask validates the route parameters and converts the request into an operation such as “build a fleet snapshot at 08:30.” Static requests and health checks do not run the detector.
 3. **Ingested data → Detect.** The service loads and normalizes the bundled seed during startup. Each replay request passes a cursor into detection, which evaluates eligible samples from the normalized in-memory data.
 4. **Detect → Triage → Serve the console.** Detection emits temperature evidence and freshness. Triage prioritizes the output. The presenter serializes the result as JSON for all dashboard components.
-5. **Ask FrostIQ branch.** Flask validates an approved question intent and uses the exact same snapshot builder as the reporting endpoint. The assistant reads the resulting evidence and turns it into a concise explanation.
+5. **Ask FrostIQ branch.** The controlled demo sends natural-language questions from Flask to Gemini on Vertex AI for intent extraction. Structured controls take the same path after intent extraction. Flask validates either input, invokes the shared replay and triage logic, and returns the evidence, verdict, and navigation action.
 6. **Monitor and recover.** Startup and request failures go to Cloud Logging. A failed replay can be retried from the same source. Monitoring spans the pipeline and runs independently of whether the browser successfully receives a response.
 
 ## 3. What each pipeline stage does
@@ -67,12 +68,20 @@ Use a stable truck ID tie-breaker so the same inputs always yield the same order
 
 Build a single response for the requested replay cursor. Include dataset bounds, policy limits, fleet results, per-truck chart readings and gaps, and incident history. Compute the snapshot once for the request. The fleet view, truck detail, and incident table update from that response together.
 
-Ask FrostIQ also works from a server-built snapshot. Its handler selects a fixed answer template based on the intent and fills it with verified values. For example, an alert explanation names the observed start, confirmation timestamp, and elapsed duration. An unsupported question should surface the supported prompts. Gemini, if added after the core demo is verified, can choose an approved intent for a paraphrase. Live model calls stay disabled on the anonymous evaluator deployment.
+### Ask FrostIQ request flow
+
+1. Accept a supported structured intent or, for an authorized demo session, a short free-text question. For free text, call Gemini on Vertex AI server-side using the Cloud Run service identity. Ask the model for an approved intent and fields only. Include the selected truck and replay time when useful for resolving references. Enforce input and usage limits.
+2. Validate the result independently of the model. Check truck ID and timestamp bounds, require start ≤ end for interval reviews, and ask for clarification on missing or ambiguous fields. The backend decides every incident, verdict, and dashboard action.
+3. Evaluate the same rules as the report. For a window, evaluate all relevant readings through the requested end, preserving any warm sequence or open incident that began before the start. Surface evidence intersecting the requested window. Exclude samples after its end and distinguish gaps from observed in-range readings.
+4. Render the verdict and supporting timestamps in Flask. Return a typed action such as `open_truck_window`; the browser only applies known actions with validated fields. On a click, select the truck, set replay time to the interval end, and highlight the chosen time range.
+5. If Gemini is disabled, receives invalid output, or exhausts its retry budget, offer the structured controls. They use the same engine and return the same type of verdict and action. The anonymous evaluator service uses this path and never invokes the model.
 
 ### Stage 5 — Monitor and recover
 
 - Log startup and request failures to Cloud Logging with the route, failure category, and replay time where useful. Keep raw telemetry bodies, question text, and secrets out of routine logs.
-- Return predictable errors. The browser retains the last successful snapshot, labels its timestamp, and offers retry. Flask returns a generic error for unexpected failures. Details stay in the logs.
+- **Replay retries.** The browser retries network errors and HTTP 502/503/504 using increasing delays and jitter, capped at four total attempts. A new selection cancels old attempts. Keep the last good snapshot and timestamp, show progress, and identify the replay service if attempts are exhausted.
+- **Gemini retries.** Flask alone retries transient timeouts, rate-limit responses, and provider availability failures. Use a short overall deadline, conservative per-attempt timeouts, and four total attempts as a ceiling. Avoid stacking SDK retries on top of the application retry loop. Fall back to the controls when the deadline or attempt budget is reached. The browser does not retry assistant requests automatically.
+- **Permanent errors and diagnostics.** Reject invalid input or denied access without retry. Invalid model output triggers clarification or fallback. Keep unexpected errors generic in the UI and log the component, attempt count where applicable, and request ID.
 - Restarting or scaling the service restores its inputs from the bundled JSON. Retrying replay or Q&A has no writes or notification effects. If startup fails because a seed revision is invalid, inspect the logs and deploy a corrected bundle.
 
 ## 4. Proposed HTTP contracts
@@ -81,7 +90,7 @@ Ask FrostIQ also works from a server-built snapshot. Its handler selects a fixed
 |---|---|---|---|
 | `GET /` | No parameters | `200` with the console HTML. | Static assets load from the same origin. |
 | `GET /api/replay` | Optional `at` in the seed's ISO timestamp format, e.g. `2026-07-20T08:30:00`. | `200` with one full snapshot. Omitting `at` uses the latest dataset timestamp. | `400` for malformed or out-of-range timestamps, with a stable error code and a short message. `500` for unexpected evaluation failures. |
-| `POST /api/assistant` | JSON with `intent`, `at`, and `truck_id` for truck-specific intents. | `200` with a grounded answer, its replay time, and an incident reference when relevant. This planned endpoint performs a read-only operation. | Validate body size, JSON shape, intent, timestamp, and any required truck ID. Return a 4xx response for invalid input. A supported question with no matching event returns an ordinary answer. |
+| `POST /api/assistant` | JSON with a supported `intent` and its parameters, or a bounded `question` with dashboard context in a controlled session. Snapshot intents use `at`. Window triage uses `truck_id`, `start`, and `end`. | `200` with a grounded answer or a verdict, evidence, and a predefined navigation action. Clarifications and provider fallback return a typed response with a message and the supported controls. This is a read-only operation. | Validate the body, access to live Gemini, intent, truck ID, and time range. Return a 4xx response for invalid inputs or unauthorized live-model requests. No matching incident is an ordinary result. |
 | `GET /healthz` | No parameters | `200` when the app is running with validated seed data. | Keep the response minimal. A process with failed startup validation cannot report healthy. |
 
 ### Replay example at the confirmation boundary
@@ -139,6 +148,37 @@ The response can say: “T-01’s first warm reading was at 08:10. The 08:30 sam
 
 The assistant accepts a question picker, truck ID, and timestamp. Evidence comes from the server. When an answer returns after the analyst has moved the replay cursor, keep its original timestamp visible or discard it so it cannot be mistaken for the current result.
 
+### Natural-language triage example
+
+```json
+{
+  "question": "Triage T-04 from 08:25 to 08:45. Did it need an alert?",
+  "context": {"at": "2026-07-20T08:45:00"}
+}
+```
+
+Gemini supplies a proposed intent and parameters. After validation, Flask submits the equivalent of:
+
+```json
+{
+  "intent": "triage_window",
+  "truck_id": "T-04",
+  "start": "2026-07-20T08:25:00",
+  "end": "2026-07-20T08:45:00"
+}
+```
+
+The app returns **“No confirmed heat incident. Telemetry gap warrants review.”** The 08:30 and 08:40 readings are 10 minutes apart, which breaks the earlier warm sequence. Only five minutes of the new warm sequence have elapsed at 08:45. The response supplies those timestamps and a `view_evidence` control backed by the following action:
+
+```json
+{
+  "type": "open_truck_window",
+  "truck_id": "T-04",
+  "start": "2026-07-20T08:25:00",
+  "end": "2026-07-20T08:45:00"
+}
+```
+
 ## 5. Panel walkthrough and verification
 
 | Replay point | What the analyst sees | What to verify |
@@ -151,7 +191,7 @@ The assistant accepts a question picker, truck ID, and timestamp. Evidence comes
 | **08:45, T-01** | Recovered. | The 7.5°C reading records recovery. History retains the original incident. |
 | **Completed replay** | Two incidents, both recovered. | T-01 and T-05 match after sorting. T-02’s brief spike and T-03’s in-range readings generate no incident. T-04’s separate runs never qualify. |
 
-For implementation, verify the engine with known fixtures, the HTTP contracts with Flask’s test client, and the whole flow in a signed-out browser against the deployed Cloud Run URL. Include a test for out-of-order browser responses if the scrubber can issue concurrent requests. Verify the public app serves synthetic data, validates inputs, and exposes no upload or mutation routes.
+For implementation, verify the engine with known fixtures, the HTTP contracts with Flask’s test client, and the whole flow in a signed-out browser against the deployed Cloud Run URL. Test out-of-order browser responses, a Gemini timeout followed by fallback, and a window that begins after an existing incident’s warm start. Verify **View evidence** opens the same truck and window used for the verdict. Verify the public app serves synthetic data, validates inputs, and exposes no upload or mutation routes.
 
 ## 6. What stays simple for the hackathon
 

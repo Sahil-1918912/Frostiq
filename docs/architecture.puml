@@ -32,21 +32,27 @@ package "One Cloud Run service · Mumbai (asia-south1)" {
     Triage -left-> Serve : Prioritized results
     Serve ..> Monitor : Operational checks
   }
-  component "Ask FrostIQ\nApproved questions and evidence-based answers" as Assistant
+  component "Ask FrostIQ\nNavigate the dashboard · Explain incidents\nTriage a truck and time window\nReturn verdict, evidence and View evidence" as Assistant
+  component "Gemini intent adapter\nValidate intent, truck and time bounds\nBounded retries · Structured controls fallback" as Adapter
   artifact "Bundled synthetic JSON\n54 readings · 5 trucks" as Seed
 
   Web --> Detect : Selected replay time
-  Web -right-> Assistant : Question and current snapshot
+  Web -right-> Assistant : Question or structured controls
+  Assistant --> Adapter : Interpret free text
+  Assistant ..> Triage : Shared rules and evidence
   Seed --> Ingest : Load once at startup
 }
 
+component "Gemini on Vertex AI\nStructured intent and parameters" as Gemini #FFF1DA
 component "Cloud Logging\nStartup and request errors" as Logs
 User --> Browser
-Browser <--> Web : Same-origin HTTPS
+Browser <--> Web : Same-origin HTTPS\nBounded replay retries
+Adapter ..> Gemini : Controlled demo only
 Monitor ..> Logs : Operational logs
 
 legend bottom
-  Synthetic data only. Assistant answers from the report's facts.
+  Synthetic data only. Python determines verdicts. Gemini interprets requests.
+  Anonymous evaluator uses the built-in controls.
   Cloud Run hosting path verified. FrostIQ deployment pending.
 endlegend
 @enduml
