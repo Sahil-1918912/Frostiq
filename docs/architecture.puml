@@ -1,79 +1,41 @@
 @startuml
-title FrostIQ | GCP architecture
+title FrostIQ | Hackathon deployment on GCP
 top to bottom direction
 skinparam backgroundColor #F8FAFC
 skinparam defaultFontName SansSerif
 skinparam defaultFontColor #172A3A
-skinparam defaultFontSize 14
+skinparam defaultFontSize 15
 skinparam ArrowColor #486677
 skinparam PackageBorderColor #A7BCC8
 skinparam PackageBackgroundColor #EFF5F8
 skinparam ComponentBorderColor #417082
 skinparam ComponentBackgroundColor #FFFFFF
-skinparam DatabaseBackgroundColor #E6F4F1
-skinparam DatabaseBorderColor #417082
 skinparam componentStyle rectangle
 skinparam shadowing false
-skinparam linetype polyline
-skinparam ranksep 32
-skinparam nodesep 35
+skinparam ranksep 34
+skinparam nodesep 36
 
-actor "Authorized uploader" as Uploader
-actor "Fleet operator" as Operator
-actor "Evaluator" as Evaluator
+actor "Evaluator / fleet dispatcher" as User
+component "Browser console\nFleet status · Truck timeline · Incident report\nReplay controls · Ask FrostIQ" as Browser #E6F4F1
 
-package "Production target · GCP · asia-south1 · planned" as Production {
-  database "Cloud Storage\nPrivate JSON / CSV inputs,\nquarantine and CSV exports" as Storage
-  component "Eventarc → Cloud Run ingestion\nValidate, normalize and deduplicate" as Ingest
-  queue "Pub/Sub · telemetry\nPer-truck ordering key" as Telemetry
-  component "Cloud Run detection\nEvaluate event time, gaps\nand versioned alert policy" as Detect
-  database "Firestore\nTruck state, incidents, audit,\nprocessed events and outbox" as State
+package "One Cloud Run service · Mumbai (asia-south1)" {
+  component "Flask + Gunicorn\nRead-only demo routes and input validation" as Web
+  component "Python replay and alert engine\nSort readings · Evaluate warmth and gaps\nReturn incident evidence at the replay time" as Engine
+  component "Ask FrostIQ\nApproved questions and evidence-based answers" as Assistant
+  artifact "Bundled synthetic JSON\n54 readings · 5 trucks" as Seed
 
-  component "Cloud Run outbox publisher\nFirestore trigger + reconciliation sweep" as Publish
-  queue "Pub/Sub · incident updates" as IncidentEvents
-  component "Cloud Run triage\nPrior history, severity,\nacknowledgement and escalation" as Triage
-  queue "Cloud Tasks\nScheduled checks and delivery retries" as Tasks
-  component "Cloud Run notification worker\nRecheck state, send to ops channel, record outcome" as Notify
-
-  component "Internal HTTPS Application Load Balancer\nServerless NEG" as ALB
-  component "Cloud Run operator console\nAuthenticated replay, incidents and actions" as Console
-  queue "Pub/Sub dead-letter topics\nInspect and redrive" as DeadLetters #FFF1DA
-  component "Cloud Logging and Monitoring\nCorrelation IDs, retries, backlog and stale sensors" as Monitor
-
-  Storage --> Ingest : Object finalized
-  Ingest --> Telemetry : Validated readings
-  Telemetry --> Detect : Authenticated push
-  Detect --> State : Atomic commit
-  State --> Publish : Committed outbox entry
-  Publish --> IncidentEvents : Incident event
-  IncidentEvents --> Triage : Authenticated push
-  Triage --> Tasks : Schedule or deliver
-  Tasks --> Notify : Authenticated dispatch
-  Notify ..> State
-
-  ALB --> Console : Private ingress
-  Console <--> State : Authorized reads and actions
-  Triage ..> State : History and triage status
-  Telemetry ..> DeadLetters : Exhausted deliveries
-  IncidentEvents ..> DeadLetters : Exhausted deliveries
-  DeadLetters ..> Monitor : Alert on backlog
-  Notify ..> Monitor : Delivery failures
+  Web --> Engine : Replay timestamp
+  Web -right-> Assistant : Question and current snapshot
+  Engine --> Seed : Load once at startup
 }
 
-package "Hackathon demo · separate Cloud Run service" as Demo {
-  component "Public demo console\nBundled synthetic JSON\nReplay and simulated operator actions" as DemoApp #E6F4F1
-  component "Shared Python rules engine\nSame decisions on the seed data" as DemoEngine
-  DemoApp --> DemoEngine : Replay snapshot
-}
-
-Uploader --> Storage : Authorized HTTPS import
-Operator --> ALB : VPC / VPN + operator identity
-Evaluator --> DemoApp : HTTPS
+component "Cloud Logging\nStartup and request errors" as Logs
+User --> Browser
+Browser <--> Web : Same-origin HTTPS
+Web ..> Logs : Operational logs
 
 legend bottom
-  Cloud Run deployment path verified. FrostIQ and production infrastructure are pending.
-  The demo has no access to production data or worker endpoints.
-  Production uses scoped service identities, encrypted storage and HTTPS.
-  Optional Gemini handoff uses verified facts. Alert and triage decisions stay rule-based.
+  Synthetic data only. Assistant answers from the report's facts.
+  Cloud Run hosting path verified. FrostIQ deployment pending.
 endlegend
 @enduml
