@@ -18,16 +18,37 @@ The incident history covers previous thermal incidents. Operator acknowledgement
 
 ## Detection rules
 
-| Rule | v1 behavior |
-|---|---|
-| Warm reading | Strictly above **8.0°C**. A reading at or below the limit is in range. |
-| Confirmation | Open one incident when a warm sample confirms **at least 20 elapsed minutes** since the first warm sample in a qualifying sequence. Time passing alone cannot confirm an alert. |
-| Telemetry gap | More than **8 minutes** between observations breaks a pending warm sequence. At a replay cursor more than 8 minutes after the most recent sample, mark the truck stale. The seed’s normal cadence is about five minutes. |
-| Stale during an open incident | Keep the incident open and show the separate stale-telemetry flag. A gap leaves the temperature unknown for that interval. |
-| Repeat readings and recovery | Further warm readings update the same open incident. The first observed in-range reading closes it. A later qualifying excursion can open a new incident. |
-| Order and validation | Validate the bundled input, group by truck, and sort by timestamp. Collapse identical duplicates and report conflicting samples with the affected truck and timestamp. Apply only samples at or before the replay cursor. |
+These are demo thresholds based on the starter defaults and observed sample cadence. They require cargo-specific validation before operational use.
 
-These thresholds are demo assumptions, based on the starter defaults and sample cadence. Confirm cargo-specific policies with Nimbus before operational use. The seed timestamps have no offsets. The console displays them in the source dataset’s shared time basis.
+| Threshold | Exact rule |
+|---|---|
+| **8.0°C temperature limit** | A sample is warm at `temperature_c > 8.0`. Exactly 8.0°C is in range and can confirm recovery. |
+| **20-minute confirmation** | Open an incident on a warm observation at least 20 elapsed minutes after the first warm observation in the same qualifying sequence. Exactly 20 minutes qualifies. Compare timestamps, and require an actual warm sample at confirmation. |
+| **8-minute maximum telemetry gap** | A gap greater than 8 minutes between samples breaks a pending warm sequence. Exactly 8 minutes is allowed. At the replay cursor, a last sample older than 8 minutes means stale telemetry. |
+| **About 5 minutes between samples** | This is the expected seed cadence. Alert duration uses observed timestamps. |
+
+### State transitions
+
+1. **Ingest per truck.** Validate readings and sort by event time. Collapse identical duplicates. Reject conflicting values for the same truck and timestamp with a clear source error. Use the seed's shared offset-free time basis.
+2. **Start pending.** The first warm observation starts the timer. An in-range observation or a gap greater than 8 minutes ends that pending sequence. A warm reading after a gap starts a new sequence at its own timestamp.
+3. **Confirm one incident.** A qualifying warm observation opens one incident. Store the first warm time, confirmation time, and peak observed temperature. Further warm observations update the same incident.
+4. **Keep an open incident through missing data.** Show the open incident and stale telemetry as separate facts. An unknown interval supplies no recovery evidence. If there has been no eligible sample yet, report **awaiting data**.
+5. **Recover on an observed in-range sample.** The first reading at or below 8.0°C closes the incident. Keep it in history. A later warm sequence can qualify for a separate incident.
+
+### Triage and window verdicts
+
+- **Fleet priority:** open incidents first, with stale open incidents first within that group. Then show stale trucks without an open incident, pending warmth, and finally current in-range trucks or trucks awaiting data. Break ties by truck ID. Recovered incidents appear in history.
+- **Time window:** validate the truck and require `start ≤ end` within the dataset. Include samples at both boundaries. Evaluate earlier samples to carry in an existing warm sequence or open incident. Exclude all samples after the requested end. Report freshness as of that end time and identify gaps that overlap the window.
+- **Confirmed incident:** report every relevant incident with its confirmation and recovery evidence. Mark each open or recovered as of the window end. Add any telemetry-gap finding alongside the incident verdict.
+- **No confirmed incident:** with insufficient data or a gap, state the evidence limitation. If an unbroken warm sequence is still pending, report its observed duration and what remains below the 20-minute rule. For a completed brief spike, explain that it cleared before confirmation. If all available observations are in range, say so for those observations.
+- **Assistant:** Gemini interprets the request. Python applies these rules and returns the verdict, supporting timestamps, and the dashboard action.
+
+| Seed check | Expected result |
+|---|---|
+| **T-01** | First warm at 08:10, one incident at 08:30, observed recovery at 08:45. |
+| **T-02 / T-03** | T-02's brief spike clears. T-03 stays in range. Neither confirms an incident. |
+| **T-04, 08:25–08:45** | Stale at 08:39. The 08:30–08:40 gap breaks the pending sequence. The new warm sequence has five elapsed minutes by 08:45. Verdict: no confirmed heat incident, telemetry gap warrants review. |
+| **T-05** | Same result as T-01 after sorting the raw out-of-order readings. |
 
 ## Architecture and stack
 
