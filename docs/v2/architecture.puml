@@ -1,0 +1,46 @@
+@startuml
+title FrostIQ V2 | Active-truck processing on GCP
+top to bottom direction
+skinparam backgroundColor #F8FAFC
+skinparam defaultFontName SansSerif
+skinparam defaultFontSize 14
+skinparam defaultFontColor #173247
+skinparam ArrowColor #4B6474
+skinparam componentStyle rectangle
+skinparam shadowing false
+skinparam ranksep 32
+skinparam nodesep 30
+
+actor "Active truck devices" as Trucks
+actor "Dispatcher" as Operator
+component "Cloud Run ingestion\nVerify device and active shipment" as Ingest
+queue "Pub/Sub telemetry\nOrdered per tenant and truck" as Bus
+component "Cloud Run detector\nEvaluate one truck per event\nRequest-driven scaling" as Detector
+database "Firestore\nVersioned cargo policies · Truck state\nIncidents · Open projection · Outbox" as Store #E6F4F1
+component "Scheduler → due checker\nActive shipments with expired deadlines" as Due
+component "Cloud Run console\nOpen list · Explain evidence" as Console
+component "Optional read cache\nShort-lived open-incident views" as Cache #FFF1DA
+component "Eventarc → notification worker\nOpen transition only · Stable delivery key" as Notify
+component "On-duty dispatcher channel" as Channel
+cloud "Cloud Storage archive\nIndependent telemetry fan-out" as Archive
+queue "Dead-letter topic\nReconcile affected trucks" as Dead
+
+Trucks --> Ingest : Readings
+Ingest --> Bus : Accepted telemetry
+Bus --> Detector : Authenticated push
+Bus -left-> Archive : Archive subscription
+Bus -right-> Dead : Exhausted retries
+Detector <--> Store : Policy and atomic state
+Due -right-> Store : Indexed due states only
+Store --> Notify : Committed open event
+Notify --> Channel : One opening notice
+Operator --> Console : Authorized HTTPS
+Console <--> Store : Authoritative open list
+Console -right-> Cache : Cached views, if enabled
+
+legend bottom
+Cloud Logging and Monitoring observe queue lag, worker errors, and pending notifications.
+Inactive trucks do not run a detector loop. The open-incident cache never decides whether to alert.
+Production proposal. Capacity and cloud integration remain to be verified.
+endlegend
+@enduml

@@ -1,0 +1,327 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="theme-color" content="#101f2c" />
+    <title>FrostIQ | Fleet operations</title>
+    <link rel="stylesheet" href="/static/style.css" />
+    <script src="/static/app.js" defer></script>
+  </head>
+  <body data-gemini="{{ 'yes' if gemini_enabled else 'no' }}">
+    <header class="top">
+      <div class="brand">
+        <span class="brand-mark" aria-hidden="true">❄</span>
+        <div><strong>FrostIQ</strong><small>Fleet operations</small></div>
+      </div>
+      <div class="alert-anchor">
+        <button
+          id="alertsLink"
+          class="alert-trigger"
+          aria-label="Notifications"
+          aria-expanded="false"
+          aria-controls="alertBar"
+        >
+          <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true">
+            <path
+              d="M18 9a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9M10 21h4"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="1.7"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+            />
+          </svg>
+          <span class="trigger-label">Notifications</span
+          ><span id="alertBadge" hidden>0</span>
+        </button>
+        <section
+          id="alertBar"
+          class="alert-bar"
+          aria-label="Notifications"
+          hidden
+        >
+          <div class="section-title">
+            <div>
+              <h2>Notifications</h2>
+              <p id="alertSummary">Loading alerts…</p>
+            </div>
+            <button id="markSeen">Mark all as read</button>
+          </div>
+          <div id="alertItems" class="alert-items"></div>
+          <button id="viewAllAlerts" class="alerts-footer">
+            View all alerts
+          </button>
+        </section>
+      </div>
+      <div class="header-tools">
+        <span class="view-label">Seed replay</span
+        ><button id="showLogin" aria-expanded="false" aria-controls="auth">
+          Sign in
+        </button>
+      </div>
+      <div id="identity" class="identity" hidden>
+        <span id="analystName"></span><button id="signOut">Sign out</button>
+      </div>
+    </header>
+    <div id="announcement" class="sr" role="status"></div>
+    <aside
+      id="alertToast"
+      class="alert-toast"
+      aria-label="New incident alert"
+      hidden
+    >
+      <p id="toastText"></p>
+      <button id="toastAction">View notifications</button
+      ><button id="closeToast" aria-label="Dismiss alert">×</button>
+    </aside>
+    <main>
+      <div class="title">
+        <div>
+          <h1>Cold-chain monitoring</h1>
+          <p id="source">Nimbus Freight · Synthetic replay</p>
+        </div>
+        <span class="clock" id="clock">Loading fleet…</span>
+      </div>
+      <div id="notice" role="status" hidden></div>
+      <section id="auth" class="panel" hidden>
+        <h2>Analyst sign-in</h2>
+        <p>Sign in to ask Gemini about the current replay.</p>
+        <form id="connect">
+          <label
+            >Analyst name
+            <input
+              id="analystInput"
+              value="Analyst"
+              maxlength="60"
+              autocomplete="nickname"
+              required /></label
+          ><label
+            >Access token
+            <input
+              id="token"
+              type="password"
+              autocomplete="current-password"
+              required /></label
+          ><button class="primary">Sign in</button
+          ><button id="cancelLogin" type="button">Cancel</button>
+        </form>
+      </section>
+      <section id="dashboard">
+        <section id="review" class="review" aria-label="Current replay finding">
+          <div>
+            <p id="reviewKicker" class="review-kicker">Dispatch snapshot</p>
+            <h2 id="reviewTitle">Loading telemetry…</h2>
+            <p id="reviewText"></p>
+          </div>
+          <button id="reviewAction" class="primary" hidden>
+            Inspect alert
+          </button>
+        </section>
+        <section class="metrics" aria-label="Fleet overview">
+          <section>
+            <span>Trucks in view</span><strong id="total">–</strong>
+          </section>
+          <section>
+            <span>Open incidents</span><strong id="openCount">–</strong>
+          </section>
+          <section>
+            <span>Stale telemetry</span><strong id="staleCount">–</strong>
+          </section>
+        </section>
+        <section class="panel replay-bar" id="replay">
+          <div class="replay-controls">
+            <button id="playReplay" class="primary">Play from start</button>
+            <label class="sr" for="cursor">Replay time</label>
+            <input id="cursor" type="range" min="0" max="1" value="1" />
+            <output id="cursorLabel" for="cursor">–</output>
+            <button id="prev" aria-label="Back five minutes">−5m</button
+            ><button id="next" aria-label="Forward five minutes">+5m</button>
+          </div>
+          <div class="scenario-links" aria-label="Replay milestones">
+            <button data-scene="open">Alert opens</button
+            ><button data-scene="spike">Brief spike</button>
+            <button data-scene="gap">Missing data</button
+            ><button data-scene="recovery">Recovery</button>
+          </div>
+        </section>
+        <section id="qualityBar" class="warning-bar" role="status" hidden>
+          <div>
+            <strong>Incomplete telemetry</strong>
+            <p id="qualityText"></p>
+          </div>
+          <button id="inspectQuality">Inspect truck</button>
+        </section>
+        <div class="layout">
+          <section class="panel">
+            <div class="section-title">
+              <div>
+                <h2>Truck timeline</h2>
+                <p id="policy">Select a truck to see its policy.</p>
+              </div>
+              <label class="sr" for="truck">Truck</label
+              ><select id="truck"></select>
+            </div>
+            <div class="chart-tools" aria-label="Timeline controls">
+              <button id="zoomIn">Zoom in</button
+              ><button id="zoomOut">Zoom out</button
+              ><button id="resetZoom">Reset zoom</button
+              ><button id="previousPoint" aria-label="Previous reading">
+                ← Reading</button
+              ><button id="nextPoint" aria-label="Next reading">
+                Reading →
+              </button>
+            </div>
+            <p class="chart-note" id="chartDetail" aria-live="polite">
+              Hover or tap a point to inspect a reading. Drag to zoom.
+            </p>
+            <p id="chartWarning" class="chart-warning" hidden></p>
+            <canvas
+              id="chart"
+              height="290"
+              role="img"
+              tabindex="0"
+              aria-label="Truck temperature timeline. Use left and right arrow keys to inspect readings."
+            ></canvas>
+            <div class="legend">
+              <span class="line">Temperature</span
+              ><span class="limit">Policy limit</span
+              ><span class="incident">Alert confirmation</span
+              ><span class="recovery">Recovery</span
+              ><span>Break in line = telemetry gap</span>
+            </div>
+          </section>
+          <section id="incidentPanel" class="panel inbox">
+            <div class="section-title">
+              <div>
+                <h2>Alerts</h2>
+                <p>One alert per confirmed excursion</p>
+              </div>
+              <select id="incidentFilter" aria-label="Incident view">
+                <option value="open">Open</option>
+                <option value="history">All alerts</option>
+              </select>
+            </div>
+            <div id="incidents"></div>
+          </section>
+        </div>
+        <section class="panel fleet">
+          <div class="section-title">
+            <div>
+              <h2>Fleet status</h2>
+              <p id="fleetScope">Select a truck to inspect the readings.</p>
+            </div>
+            <div class="filters">
+              <input
+                id="search"
+                placeholder="Find a truck"
+                aria-label="Find a truck on this page"
+              /><select id="fleetFilter" aria-label="Fleet filter">
+                <option value="all">All states</option>
+                <option value="open">Open incidents</option>
+                <option value="stale">Stale telemetry</option>
+              </select>
+            </div>
+          </div>
+          <div class="scroll">
+            <table>
+              <thead>
+                <tr>
+                  <th>Truck</th>
+                  <th>Shipment</th>
+                  <th>Last reading</th>
+                  <th>Last seen</th>
+                  <th>Thermal state</th>
+                  <th>Telemetry</th>
+                </tr>
+              </thead>
+              <tbody id="fleet"></tbody>
+            </table>
+          </div>
+        </section>
+      </section>
+    </main>
+    <button
+      id="chatLauncher"
+      class="chat-launcher"
+      type="button"
+      aria-label="Open Gemini chat"
+      aria-expanded="false"
+      aria-controls="chatPanel"
+    >
+      <svg width="30" height="30" viewBox="0 0 36 36" aria-hidden="true">
+        <defs>
+          <linearGradient id="chatGeminiGradient" x1="0" x2="1" y1="1" y2="0">
+            <stop stop-color="#2f78ee" />
+            <stop offset=".55" stop-color="#7d6de8" />
+            <stop offset="1" stop-color="#d374a3" />
+          </linearGradient>
+        </defs>
+        <path
+          fill="url(#chatGeminiGradient)"
+          d="M18 1c0 9.4 7.6 17 17 17-9.4 0-17 7.6-17 17C18 25.6 10.4 18 1 18 10.4 18 18 10.4 18 1Z"
+        />
+      </svg>
+    </button>
+    <section
+      id="chatPanel"
+      class="chat-panel"
+      role="dialog"
+      aria-labelledby="chatTitle"
+      hidden
+    >
+      <header class="chat-header">
+        <div>
+          <h2 id="chatTitle">Ask FrostIQ</h2>
+          <p>Gemini · Seed replay</p>
+        </div>
+        <button id="chatClose" type="button" aria-label="Close Gemini chat">
+          ×
+        </button>
+      </header>
+      <div
+        id="chatMessages"
+        class="chat-messages"
+        role="log"
+        aria-label="Conversation"
+        aria-live="polite"
+      >
+        <p class="chat-bubble chat-bubble--assistant">
+          Ask about a truck or time window. I’ll show the verdict and the
+          readings behind it.
+        </p>
+      </div>
+      <div
+        id="chatPrompts"
+        class="chat-prompts"
+        aria-label="Suggested questions"
+        hidden
+      >
+        <button
+          type="button"
+          data-question="Why did T-01 alert at 08:20? Review 08:10 to 08:25."
+        >
+          Why did T-01 alert?
+        </button>
+        <button type="button" data-question="Triage T-04 from 08:25 to 08:45.">
+          What happened to T-04?
+        </button>
+      </div>
+      <div id="chatAccess" class="chat-access" hidden>
+        <p id="chatAccessText"></p>
+        <button id="chatSignIn" type="button" class="primary">Sign in</button>
+      </div>
+      <form id="chatForm" class="chat-form" hidden>
+        <label class="sr" for="chatQuestion">Ask Gemini about the replay</label>
+        <input
+          id="chatQuestion"
+          maxlength="400"
+          placeholder="Ask about a truck…"
+          autocomplete="off"
+          required
+        />
+        <button id="chatSend" type="submit" class="primary">Send</button>
+      </form>
+    </section>
+  </body>
+</html>

@@ -16,13 +16,13 @@ skinparam ranksep 34
 skinparam nodesep 36
 
 actor "Evaluator / fleet dispatcher" as User
-component "Browser console\nFleet status · Truck timeline · Incident report\nReplay controls · Ask FrostIQ" as Browser #E6F4F1
+component "Browser console\nFleet status · Truck timeline · Incident report\nReplay milestones · Notifications · Floating chat" as Browser #E6F4F1
 
 package "One Cloud Run service · Mumbai (asia-south1)" {
-  component "Flask + Gunicorn\nRead-only demo routes and input validation" as Web
+  component "Flask + Gunicorn\nReplay snapshots · Analyst sessions" as Web
   package "Python replay and alert pipeline" {
     component "1. Ingest and retain\nValidate, deduplicate and sort by truck\nKeep the original seed for repeatable replay" as Ingest
-    component "2. Detect\nEvaluate sustained warmth and data gaps\nOpen one incident and record observed recovery" as Detect
+    component "2. Detect\n>8°C · 10 min · gap >8 min\nOpen one incident and record observed recovery" as Detect
     component "3. Triage\nPrioritize open incidents and stale telemetry\nAttach the reason and prior incident history" as Triage
     component "4. Serve the console\nReturn fleet status, timeline and incident report\nfor the selected replay time" as Serve
     component "5. Monitor and recover\nLog input and request failures\nRe-run from the original seed" as Monitor
@@ -32,12 +32,12 @@ package "One Cloud Run service · Mumbai (asia-south1)" {
     Triage -left-> Serve : Prioritized results
     Serve ..> Monitor : Operational checks
   }
-  component "Ask FrostIQ\nNavigate the dashboard · Explain incidents\nTriage a truck and time window\nReturn verdict, evidence and View evidence" as Assistant
-  component "Gemini intent adapter\nValidate intent, truck and time bounds\nBounded retries · Structured controls fallback" as Adapter
+  component "Ask FrostIQ\nFloating Gemini chat · Color-coded verdicts\nTriage a truck and time window\nReturn verdict, evidence and View evidence" as Assistant
+  component "Gemini intent adapter\nValidate intent, truck and time bounds\nBounded retries · Server-side credentials" as Adapter
   artifact "Bundled synthetic JSON\n54 readings · 5 trucks" as Seed
 
   Web --> Detect : Selected replay time
-  Web -right-> Assistant : Question or structured controls
+  Web -right-> Assistant : Analyst question
   Assistant --> Adapter : Interpret free text
   Assistant ..> Triage : Shared rules and evidence
   Seed --> Ingest : Load once at startup
@@ -47,12 +47,12 @@ component "Gemini on Vertex AI\nStructured intent and parameters" as Gemini #FFF
 component "Cloud Logging\nStartup and request errors" as Logs
 User --> Browser
 Browser <--> Web : Same-origin HTTPS\nBounded replay retries
-Adapter ..> Gemini : Controlled demo only
+Adapter ..> Gemini : Signed-in inference
 Monitor ..> Logs : Operational logs
 
 legend bottom
   Synthetic data only. Python determines verdicts. Gemini interprets requests.
-  Anonymous evaluator uses the built-in controls.
-  Cloud Run hosting path verified. FrostIQ deployment pending.
+  Cloud Run invoke access is required. Replay needs no analyst sign-in.
+  Deployed seed replay and Gemini chat verified.
 endlegend
 @enduml
