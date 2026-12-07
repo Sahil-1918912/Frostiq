@@ -31,16 +31,27 @@ These thresholds are demo assumptions, based on the starter defaults and sample 
 
 ## Architecture and stack
 
-**Browser → HTTPS → Flask on Cloud Run → Python replay engine → bundled synthetic JSON**
+The browser calls Flask over HTTPS on one Cloud Run service. The selected replay time flows through the Python pipeline below. The report and Ask FrostIQ share the resulting snapshot. See the [architecture diagram](docs/architecture.svg) and its [PlantUML source](docs/architecture.puml).
 
-| Choice | Reason |
+| Stage | What happens | What it passes on |
+|---|---|---|
+| **1. Ingest and retain** | At startup, validate the bundled JSON, collapse identical duplicates, and sort the readings by truck and event time. Keep the original file for replay. | Ordered readings per truck. |
+| **2. Detect** | Evaluate only samples through the selected replay time. Apply the detection rules above to confirm sustained warmth, account for gaps, and record observed recovery. | Incident evidence, thermal state, and telemetry freshness. |
+| **3. Triage** | Prioritize open incidents and stale telemetry. Attach the reason, relevant timestamps, and incident history for that truck. A recovered incident stays in history and drops out of the active queue. | Prioritized results and explanations for the dispatcher. |
+| **4. Serve the console** | Return the fleet status, truck timeline, and incident report for the selected timestamp. Use the same snapshot to answer supported questions in Ask FrostIQ. | One consistent view across the report and assistant. |
+| **5. Monitor and recover** | Send startup, input, and request failures to Cloud Logging. Investigate using the logs and rerun the same replay from the original seed after resolving the issue. | Diagnostic evidence and a reproducible replay. |
+
+| Technology | Why we chose it |
 |---|---|
-| **Python 3.12, Flask, Gunicorn** | Reuse the starter’s input format and load the normalized data at startup. Keep incident evaluation in a testable Python module. |
-| **HTML, CSS, and plain JavaScript** | A single console with fleet cards, one chart, and an incident table. Serve all assets from the same app. |
-| **Bundled JSON, in-memory replay** | The seed is small and read-only. Every evaluator gets the same result without needing persistent state or retried jobs. |
-| **One Cloud Run service** | Serve the UI and APIs together. Configure scale-to-zero and a small maximum instance count for the demo. Use Cloud Logging for startup and errors. |
+| **Python 3.12** | Matches the starter and keeps timestamp handling, incident evaluation, and triage in testable Python modules. |
+| **Flask + Gunicorn** | Serve the browser and replay API together. Gunicorn runs Flask on Cloud Run. |
+| **HTML, CSS, and vanilla JavaScript** | A single page can present the fleet, chart, incident report, replay controls, and assistant with no separate frontend build. |
+| **Bundled JSON and in-memory replay** | The dataset is small and read-only. A fixed seed and replay timestamp produce repeatable results without persistent state. |
+| **Rule-based Q&A** | Answers come from the same evidence as the incident report. Gemini is an optional addition for mapping paraphrased questions to supported intents. |
+| **Google Cloud Run and Cloud Logging** | The verified Mumbai deployment path provides one HTTPS service and a place to inspect startup and request errors. Set scale-to-zero and a small instance cap for the demo. |
+| **Python `unittest` and Flask test client** | Verify the rules and the snapshot responses that drive the browser, including out-of-order samples, duplicates, and gaps. |
 
-Serve the page at `GET /`, replay snapshots at `GET /api/replay`, and health at `GET /healthz`. Replay snapshots supply fleet status, the incident list, and timeline data through the selected time. Test the rules and Flask handlers with Python’s standard test runner and Flask’s test client. Use a Dockerfile or the verified source deployment path, whichever is quickest to verify with the finished app.
+Serve the page at `GET /`, replay snapshots at `GET /api/replay`, and health at `GET /healthz`. Use a Dockerfile or the verified source deployment path, whichever is quickest to verify with the finished app.
 
 ## Chatbot assistance
 
