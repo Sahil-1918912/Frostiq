@@ -1,58 +1,45 @@
 @startuml
-title FrostIQ | Hackathon deployment on GCP
 top to bottom direction
-skinparam backgroundColor #F8FAFC
+skinparam backgroundColor #F6F9FA
 skinparam defaultFontName SansSerif
-skinparam defaultFontColor #172A3A
+skinparam defaultFontColor #13293B
 skinparam defaultFontSize 15
-skinparam ArrowColor #486677
-skinparam PackageBorderColor #A7BCC8
-skinparam PackageBackgroundColor #EFF5F8
-skinparam ComponentBorderColor #417082
+skinparam ArrowColor #547183
+skinparam PackageBorderColor #ADC5CF
+skinparam PackageBackgroundColor #EBF4F3
+skinparam ComponentBorderColor #6A8A9A
 skinparam ComponentBackgroundColor #FFFFFF
+skinparam DatabaseBackgroundColor #E5F2EF
 skinparam componentStyle rectangle
 skinparam shadowing false
-skinparam ranksep 34
-skinparam nodesep 36
+skinparam ranksep 28
+skinparam nodesep 23
 
-actor "Evaluator / fleet dispatcher" as User
-component "Browser console\nFleet status · Truck timeline · Incident report\nReplay milestones · Notifications · Floating chat" as Browser #E6F4F1
+component "Browser\nCharts · Replay alerts · Floating Gemini chat" as Browser #E0F2EC
+component "Protected telemetry client" as Client
 
-package "One Cloud Run service · Mumbai (asia-south1)" {
-  component "Flask + Gunicorn\nReplay snapshots · Analyst sessions" as Web
-  package "Python replay and alert pipeline" {
-    component "1. Ingest and retain\nValidate, deduplicate and sort by truck\nKeep the original seed for repeatable replay" as Ingest
-    component "2. Detect\n>8°C · 10 min · gap >8 min\nOpen one incident and record observed recovery" as Detect
-    component "3. Triage\nPrioritize open incidents and stale telemetry\nAttach the reason and prior incident history" as Triage
-    component "4. Serve the console\nReturn fleet status, timeline and incident report\nfor the selected replay time" as Serve
-    component "5. Monitor and recover\nLog input and request failures\nRe-run from the original seed" as Monitor
+package "Private Google Cloud Run service · Mumbai (asia-south1)" {
+  component "Flask + Gunicorn\nSame-origin APIs · Analyst session and CSRF checks" as Web
+  component "Ask FrostIQ\nValidate truck and time\nColor verdict · Highlight chart" as Assistant
+  component "Python replay and alert engine\nBundled JSON · 54 readings · 5 trucks\n>8°C · 10 min · >8 min gap" as Replay
+  component "Protected live telemetry API\nAssigned shipment policy\nAtomic truck and incident updates" as Live
 
-    Ingest -right-> Detect : Ordered readings
-    Detect --> Triage : Incident evidence and freshness
-    Triage -left-> Serve : Prioritized results
-    Serve ..> Monitor : Operational checks
-  }
-  component "Ask FrostIQ\nFloating Gemini chat · Color-coded verdicts\nTriage a truck and time window\nReturn verdict, evidence and View evidence" as Assistant
-  component "Gemini intent adapter\nValidate intent, truck and time bounds\nBounded retries · Server-side credentials" as Adapter
-  artifact "Bundled synthetic JSON\n54 readings · 5 trucks" as Seed
-
-  Web --> Detect : Selected replay time
-  Web -right-> Assistant : Analyst question
-  Assistant --> Adapter : Interpret free text
-  Assistant ..> Triage : Shared rules and evidence
-  Seed --> Ingest : Load once at startup
+  Web -down-> Replay : Replay time
+  Web --> Assistant : Analyst query
+  Web --> Live : Authorized telemetry
+  Assistant -right-> Replay : Evidence
 }
 
-component "Gemini on Vertex AI\nStructured intent and parameters" as Gemini #FFF1DA
-component "Cloud Logging\nStartup and request errors" as Logs
-User --> Browser
-Browser <--> Web : Same-origin HTTPS\nBounded replay retries
-Adapter ..> Gemini : Signed-in inference
-Monitor ..> Logs : Operational logs
+component "Gemini 3.5 Flash on Vertex AI\nStructured truck and time" as Gemini #FFF1DA
+database "Firestore · frostiq-v2\nShipment policies · Readings · Truck state\nIncident history · Open alerts" as DB
+
+Browser --> Web : Authenticated HTTPS
+Client --> Web : Authorized HTTPS
+Assistant -down-> Gemini : Server-side inference
+Live <-down-> DB : Durable writes and queries
 
 legend bottom
-  Synthetic data only. Python determines verdicts. Gemini interprets requests.
-  Cloud Run invoke access is required. Replay needs no analyst sign-in.
-  Deployed seed replay and Gemini chat verified.
+Cloud Logging records requests and failures. Replay uses bundled readings.
+Firestore serves the protected telemetry APIs.
 endlegend
 @enduml
