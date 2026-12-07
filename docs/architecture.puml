@@ -20,19 +20,30 @@ component "Browser console\nFleet status · Truck timeline · Incident report\nR
 
 package "One Cloud Run service · Mumbai (asia-south1)" {
   component "Flask + Gunicorn\nRead-only demo routes and input validation" as Web
-  component "Python replay and alert engine\nSort readings · Evaluate warmth and gaps\nReturn incident evidence at the replay time" as Engine
+  package "Python replay and alert pipeline" {
+    component "1. Ingest and retain\nValidate, deduplicate and sort by truck\nKeep the original seed for repeatable replay" as Ingest
+    component "2. Detect\nEvaluate sustained warmth and data gaps\nOpen one incident and record observed recovery" as Detect
+    component "3. Triage\nPrioritize open incidents and stale telemetry\nAttach the reason and prior incident history" as Triage
+    component "4. Serve the console\nReturn fleet status, timeline and incident report\nfor the selected replay time" as Serve
+    component "5. Monitor and recover\nLog input and request failures\nRe-run from the original seed" as Monitor
+
+    Ingest -right-> Detect : Ordered readings
+    Detect --> Triage : Incident evidence and freshness
+    Triage -left-> Serve : Prioritized results
+    Serve ..> Monitor : Operational checks
+  }
   component "Ask FrostIQ\nApproved questions and evidence-based answers" as Assistant
   artifact "Bundled synthetic JSON\n54 readings · 5 trucks" as Seed
 
-  Web --> Engine : Replay timestamp
+  Web --> Detect : Selected replay time
   Web -right-> Assistant : Question and current snapshot
-  Engine --> Seed : Load once at startup
+  Seed --> Ingest : Load once at startup
 }
 
 component "Cloud Logging\nStartup and request errors" as Logs
 User --> Browser
 Browser <--> Web : Same-origin HTTPS
-Web ..> Logs : Operational logs
+Monitor ..> Logs : Operational logs
 
 legend bottom
   Synthetic data only. Assistant answers from the report's facts.
