@@ -1,0 +1,39 @@
+@startuml
+title FrostIQ | Cold-chain alerting architecture
+top to bottom direction
+skinparam ranksep 30
+skinparam nodesep 28
+skinparam defaultFontSize 15
+skinparam backgroundColor #F8FAFC
+skinparam defaultFontName SansSerif
+skinparam defaultFontColor #172A3A
+skinparam ArrowColor #486677
+skinparam PackageBorderColor #A7BCC8
+skinparam PackageBackgroundColor #EFF5F8
+skinparam packageTitleAlignment right
+skinparam componentStyle rectangle
+skinparam ComponentBorderColor #417082
+skinparam ComponentBackgroundColor #FFFFFF
+skinparam Shadowing false
+
+actor "Fleet dispatcher" as Dispatcher
+component "Browser console\nFleet status · Truck timeline\nIncident history · Replay controls" as Browser
+Dispatcher --> Browser : Inspect trucks and replay readings
+
+package "Google Cloud Run · Mumbai (asia-south1)" {
+  component "Flask API · Gunicorn\nGET /api/replay?at=…" as API
+  component "Snapshot evaluator · Python\nValidate, deduplicate and sort by truck\nEvaluate through the replay cursor" as Engine
+  component "Incident rules\n>8°C for at least 20 min\n>8 min between readings breaks pending evidence\nOne alert per confirmed excursion" as Rules #E6F4F1
+  artifact "Bundled seed JSON\n54 readings · 5 trucks" as Seed
+  component "Handoff summary\nDeterministic template always available" as Summary
+
+  API --> Engine : Replay timestamp
+  Engine --> Rules : Ordered observations
+  Engine -left-> Seed : Load at startup
+  API -right-> Summary : Verified incident facts
+}
+
+component "Gemini · Vertex AI\nOptional handoff wording" as Gemini #FFF1DA
+Browser <--> API : HTTPS · replay request and snapshot
+Summary ..> Gemini : Optional request\nvia service identity
+@enduml
